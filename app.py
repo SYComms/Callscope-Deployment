@@ -55,22 +55,34 @@ DEFAULT_WORDING = {
 }
 
 # ---- Wave softphone (sent under the SY Communications name) ------------------
-WAVE_BRAND = "SY Communications"
-WAVE_SUPPORT_EMAIL = "hello@sycomms.co.uk"
-WAVE_SUPPORT_PHONE = "01743 667419"
-WAVE_WEBSITE = "sycomms.co.uk"
-WAVE_SIGN_OFF = "Sy Communications"
+# Company branding for the Wave / Phones documents and emails. "theme" picks the colours in onboarding_pdf.py;
+# "logo" is an optional logo file (white wording, for the dark header) placed next to app.py; "from_hint" picks
+# the default Zoho sender address.
+COMPANY_BRANDS = {
+    "SY Comms": dict(name="SY Communications", support_email="support@sycomms.co.uk", support_phone="01743 667419",
+                     website="sycomms.co.uk", sign_off="SY Communications", theme="sycomms",
+                     logo="sycomms_logo_dark.png", from_hint="sycomms"),
+    "SY Plus": dict(name="SY Plus", support_email="hello@syplus.co.uk", support_phone="0333 360 8280",
+                    website="syplus.co.uk", sign_off="SY Plus", theme="syplus",
+                    logo="syplus_logo_dark.png", from_hint="syplus"),
+    "SW Telecoms": dict(name="South Wales Telecoms", support_email="support@southwalestelecoms.co.uk",
+                        support_phone="01792 004407", website="southwalestelecoms.co.uk",
+                        sign_off="South Wales Telecoms", theme="swtelecoms",
+                        logo="swtelecoms_logo_dark.png", from_hint="southwalestelecoms"),
+}
+DEFAULT_COMPANY_BRAND = "SY Comms"
 WAVE_DOWNLOAD_URL = "https://fw.gdms.cloud/wave/download/"
 WAVE_DEFAULT_SERVER = ""                # e.g. "185.195.118.51" to pre-fill the server address
 WAVE_PC_PORT = "8090"
 WAVE_PASSWORD_ENDING = "123!"           # default password = company name + this
+WAVE_LABEL = "Wave / Phones"            # name of the Wave section in the app
+WAVE_DEFAULT_GUIDES = ["wave_mobile", "wave_desktop"]   # quick guides ticked by default
 
 ZOHO_SCOPE = "ZohoCRM.modules.ALL,ZohoCRM.send_mail.all.CREATE,ZohoCRM.Files.CREATE,ZohoCRM.settings.emails.READ"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOGO_DARK = os.path.join(HERE, "callscope_logo_dark.png")   # white wording, for dark backgrounds (PDF headers)
 LOGO_ICON = os.path.join(HERE, "callscope_icon.png")
-WAVE_LOGO_DARK = os.path.join(HERE, "sycomms_logo_dark.png")  # optional: SY Comms logo with white wording
 
 st.set_page_config(page_title=f"{BRAND} Onboarding", page_icon=LOGO_ICON if os.path.exists(LOGO_ICON) else "📞",
                    layout="wide")
@@ -507,9 +519,13 @@ def fill_staff_template(body, name, ext, pw, address, extra=None):
     return out
 
 
-def preferred_from(froms, is_wave):
-    """Wave goes out from an SY Comms address by default, Call Scope from a Call Scope one."""
-    hint = "sycomms" if is_wave else "callscope"
+def guide_list_text(keys):
+    names = [pdfs.PHONE_GUIDES[k]["short"] for k in pdfs.GUIDE_ORDER if k in keys]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1] if names else ""
+
+
+def preferred_from(froms, hint):
+    """Defaults the sender to an address on the chosen brand's domain, if Zoho has one."""
     return next((i for i, f in enumerate(froms) if hint in (f.get("email") or "").lower()), 0)
 
 
@@ -537,6 +553,8 @@ def build_wave_documents(d):
     if d.get("exts") and len(d["exts"]) <= CARD_LIMIT:
         out["personal"] = pdfs.build_wave_personal_set(d)      # every user's own guide, login filled in
     out["staff"] = pdfs.build_wave_user_guide(d)               # blank version, no login shown
+    if d.get("guide_keys"):
+        out["guides"] = pdfs.build_device_guides(d, d["guide_keys"])   # phone and app quick guides
     return out
 
 
@@ -588,18 +606,28 @@ def use_contact():
         ss.contact_email = c.get("Email") or ""
 
 
-try:
-    product = st.segmented_control("Product", ["Call Scope", "Wave"], default="Call Scope", key="product",
-                                   label_visibility="collapsed") or "Call Scope"
-except Exception:
-    product = st.radio("Product", ["Call Scope", "Wave"], horizontal=True, key="product", label_visibility="collapsed")
-IS_WAVE = product == "Wave"
+top_l, top_r = st.columns([1.75, 1], gap="large", vertical_alignment="center")
+with top_l:
+    try:
+        product = st.segmented_control("Product", ["Call Scope", WAVE_LABEL], default="Call Scope", key="product_choice",
+                                       label_visibility="collapsed") or "Call Scope"
+    except Exception:
+        product = st.radio("Product", ["Call Scope", WAVE_LABEL], horizontal=True, key="product_choice",
+                           label_visibility="collapsed")
+IS_WAVE = product == WAVE_LABEL
+guide_keys = []
 if IS_WAVE:
-    P = dict(key="wave", brand=WAVE_BRAND, product="Wave", support_email=WAVE_SUPPORT_EMAIL, support_phone=WAVE_SUPPORT_PHONE,
-             website=WAVE_WEBSITE, sign_off=WAVE_SIGN_OFF, logo=WAVE_LOGO_DARK, theme="sycomms")
+    with top_r:
+        brand_choice = st.selectbox("Company branding", list(COMPANY_BRANDS),
+                                    index=list(COMPANY_BRANDS).index(DEFAULT_COMPANY_BRAND), key="company_brand",
+                                    help="Whose name, colours and support details go on the documents and emails.")
+    B = COMPANY_BRANDS[brand_choice]
+    P = dict(key="wave", brand=B["name"], product=WAVE_LABEL, support_email=B["support_email"],
+             support_phone=B["support_phone"], website=B["website"], sign_off=B["sign_off"],
+             logo=os.path.join(HERE, B["logo"]), theme=B["theme"], from_hint=B["from_hint"])
 else:
     P = dict(key="callscope", brand=BRAND, product=BRAND, support_email=SUPPORT_EMAIL, support_phone=SUPPORT_PHONE,
-             website=WEBSITE, sign_off=EMAIL_SIGN_OFF, logo=LOGO_DARK, theme="callscope")
+             website=WEBSITE, sign_off=EMAIL_SIGN_OFF, logo=LOGO_DARK, theme="callscope", from_hint="callscope")
 
 left, right = st.columns([1.75, 1], gap="large")
 
@@ -675,6 +703,14 @@ with left:
             st.caption("Download page for all the apps")
             render_html(f'<div class="pe-url">{esc(WAVE_DOWNLOAD_URL)}</div>')
             mgr_url = ""
+
+            st.markdown("**Quick guides to send**")
+            guide_keys = st.multiselect(
+                "Choose the phones and apps this customer uses", pdfs.GUIDE_ORDER, default=WAVE_DEFAULT_GUIDES,
+                key="guide_keys", format_func=lambda k: pdfs.PHONE_GUIDES[k]["short"],
+                help="Each one is a single-page picture guide to answering, holding and transferring calls. "
+                     "They go out together as one PDF.")
+            st.caption("One page each, going out together as a single PDF. Safe to share with the whole team.")
         else:
             section_header("02", "Logins", "The addresses and passwords for this customer's site")
             domain = DEFAULT_DOMAIN
@@ -824,7 +860,8 @@ if ready:
         if IS_WAVE:
             exts = [(e, n, pw_by_ext.get(e) or wave_pw) for e, n in ext_pairs]
             data = dict(common, eyebrow="Wave softphone", download_url=WAVE_DOWNLOAD_URL,
-                        server_mobile=server_mobile, server_pc=server_pc, exts=exts)
+                        server_mobile=server_mobile, server_pc=server_pc, exts=exts,
+                        guide_keys=[k for k in pdfs.GUIDE_ORDER if k in guide_keys])
             docs = build_wave_documents(data)
         else:
             exts = [(e, n, PW_PATTERN.replace("{slug}", slug).replace("{ext}", e)) for e, n in ext_pairs]
@@ -845,6 +882,7 @@ if IS_WAVE:
         "manager": (f"Wave Rollout Pack - {stub}.pdf", "Rollout Pack (main contact only)"),
         "personal": (f"Wave Personal Setup Guides - {stub}.pdf", "Personal guides (one page per user, logins filled in)"),
         "staff": (f"Wave Setup Guide - {stub}.pdf", "Blank Setup Guide (no logins, safe to share)"),
+        "guides": (f"Phone and Wave Quick Guides - {stub}.pdf", "Quick guides (phones and apps)"),
     }
     NOTE_TITLE = "Wave onboarding sent"
 else:
@@ -861,7 +899,8 @@ with right:
         section_header("✓", "Pack summary", "Updates as you type")
         rows = [("Product", product), ("Customer", company or "-")]
         if IS_WAVE:
-            rows += [("Server", wave_host or "-"), ("Main contact", contact_name or "-")]
+            rows += [("Sending as", P["brand"]), ("Server", wave_host or "-"), ("Main contact", contact_name or "-"),
+                     ("Quick guides", f"{len(guide_keys)} selected" if guide_keys else "None")]
         else:
             rows += [("Site", f"{slug}.{DEFAULT_DOMAIN}" if slug else "-"), ("Main contact", contact_name or "-"),
                      ("Logins included", "3 portals" if mgr_url else "2 portals")]
@@ -885,7 +924,7 @@ with right:
                 notes.append(chip("Passwords hidden", "accent"))
             notes.append(chip("Documents ready", "good"))
             render_html('<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px">' + "".join(notes) + "</div>")
-            for key in ("manager", "personal", "staff", "cards"):
+            for key in ("manager", "personal", "guides", "staff", "cards"):
                 if key in docs:
                     st.download_button(f"Download {FILES[key][1]}", docs[key], file_name=FILES[key][0],
                                        mime="application/pdf", key=f"dl_{key}",
@@ -946,7 +985,7 @@ with st.container(key="card-send"):
             c1, c2 = st.columns(2)
             if froms:
                 idx = c1.selectbox("Send from", range(len(froms)), key=f"main_from_{P['key']}",
-                                   index=preferred_from(froms, IS_WAVE),
+                                   index=preferred_from(froms, P['from_hint']),
                                    format_func=lambda i: f"{froms[i].get('email')} ({froms[i].get('user_name', '')})")
                 sender = froms[idx]
             else:
@@ -958,7 +997,8 @@ with st.container(key="card-send"):
                            "section 01 - Zoho only sends to addresses held on a record.")
 
             first = contact_name.split(" ")[0] if contact_name else "there"
-            _default_attach = ["manager", "personal" if "personal" in docs else "staff"] if IS_WAVE else ["manager", "staff"]
+            _default_attach = (["manager", "personal" if "personal" in docs else "staff", "guides"] if IS_WAVE
+                               else ["manager", "staff"])
             attach_keys = st.multiselect("Attach", list(docs), default=[k for k in _default_attach if k in docs],
                                          key=f"attach_{P['key']}",
                                          format_func=lambda k: FILES[k][1])
@@ -975,6 +1015,8 @@ with st.container(key="card-send"):
                        "Print them or forward each page to the right person.\n" if "personal" in attach_keys else "")
                     + ("- Setup Guide - a one-page guide you can forward to your whole team. It shows how to download Wave and "
                        "sign in, without any passwords on it.\n" if "staff" in attach_keys else "")
+                    + ("- Quick Guides - simple picture guides to answering, holding and transferring calls on your "
+                       + guide_list_text(guide_keys) + ". Safe to share with everyone.\n" if "guides" in attach_keys else "")
                     + f"\nIf you have any questions at all, just reply to this email.\n\nKind regards - {P['sign_off']}"
                 )
             else:
@@ -991,7 +1033,7 @@ with st.container(key="card-send"):
                     + ("- Login Cards - a printable card for each member of staff.\n" if "cards" in attach_keys else "")
                     + f"\nIf you have any questions at all, just reply to this email.\n\nKind regards\n{EMAIL_SIGN_OFF}"
                 )
-            sig = str(abs(hash((P["key"], company, first, tuple(attach_keys), bool(mgr_url)))))
+            sig = str(abs(hash((P["key"], company, first, tuple(attach_keys), bool(mgr_url), tuple(guide_keys)))))
             subject = st.text_input("Subject", value=default_subject, key=f"subj_{sig}")
             body = st.text_area("Message", value=default_body, height=280, key=f"body_{sig}")
             c1, c2 = st.columns(2)
@@ -1069,7 +1111,9 @@ with st.container(key="card-send"):
                         "1. Download Wave: {download}\n"
                         "2. Server address: {server_mobile} on your mobile, or {server_pc} on a PC or Mac\n"
                         "3. Sign in - User / extension: {extension}   Password: {password}\n\n"
-                        "Your one-page guide is attached. If you have any trouble signing in, speak to your manager first.\n\n"
+                        "Your one-page setup guide is attached"
+                        + (" along with quick guides to answering, holding and transferring calls" if guide_keys else "")
+                        + ". If you have any trouble signing in, speak to your manager first.\n\n"
                         f"Kind regards - {P['sign_off']}")
                     staff_extra = {"download": WAVE_DOWNLOAD_URL, "server_mobile": server_mobile, "server_pc": server_pc}
                     staff_address = server_mobile
@@ -1089,7 +1133,7 @@ with st.container(key="card-send"):
                 sfroms = zoho_from_addresses(sec("ZOHO_REFRESH_TOKEN")[-6:])
                 if sfroms:
                     sidx = st.selectbox("Send from", range(len(sfroms)), key=f"staff_from_{P['key']}",
-                                        index=preferred_from(sfroms, IS_WAVE),
+                                        index=preferred_from(sfroms, P['from_hint']),
                                         format_func=lambda i: f"{sfroms[i].get('email')} ({sfroms[i].get('user_name', '')})")
                     ssender = sfroms[sidx]
                 else:
@@ -1105,10 +1149,12 @@ with st.container(key="card-send"):
                 s_subject = st.text_input("Subject", value=staff_subject_default, key=f"staff_subject_{P['key']}")
                 s_body = st.text_area(
                     "Message - the words in {brackets} are filled in for each person", height=260,
-                    key=f"staff_body_{P['key']}_{abs(hash(company))}", value=staff_body_default)
-                c1, c2 = st.columns(2)
-                s_attach = c1.toggle("Attach their personal guide (PDF)", value=True, key=f"w_staff_attach_{P['key']}")
-                s_note = c2.toggle("Add a note to the account", value=True, key=f"w_staff_note_{P['key']}")
+                    key=f"staff_body_{P['key']}_{abs(hash((company, bool(guide_keys))))}", value=staff_body_default)
+                c1, c2, c3 = st.columns(3)
+                s_attach = c1.toggle("Attach their personal guide", value=True, key=f"w_staff_attach_{P['key']}")
+                s_guides = c2.toggle("Attach the quick guides", value=True, key="w_staff_guides",
+                                     disabled="guides" not in docs) if IS_WAVE else False
+                s_note = c3.toggle("Add a note to the account", value=True, key=f"w_staff_note_{P['key']}")
                 if chosen:
                     e0 = chosen[0]
                     n0, p0 = {e: (n, p) for e, n, p in exts}.get(e0, ("", ""))
@@ -1143,6 +1189,9 @@ with st.container(key="card-send"):
                                     pdf = pdfs.build_staff_guide(data, person=(e, n, p))
                                     pdf_name = f"{BRAND} login - {file_stub(n or e)}.pdf"
                                 payload["attachments"] = [{"id": zoho_upload_file(pdf_name, pdf)}]
+                            if s_guides and "guides" in docs:
+                                payload.setdefault("attachments", []).append(
+                                    {"id": zoho_upload_file(FILES["guides"][0], docs["guides"])})
                             if ssender.get("type") == "org_email":
                                 payload["org_email"] = True
                             zoho_send_mail("Accounts", acc_id, payload)
