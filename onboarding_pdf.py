@@ -10,6 +10,7 @@ Colours and wording live at the top so they are easy to change.
 """
 import functools
 import io
+import re
 import threading
 from xml.sax.saxutils import escape  # noqa: F401  (kept for callers)
 
@@ -43,6 +44,8 @@ REG, BOLD, MONO = "Helvetica", "Helvetica-Bold", "Courier-Bold"
 THEMES = {
     "callscope": dict(NAVY="#0A0E1A", NAVY_2="#161F33", INDIGO="#7971EA", INDIGO_SOFT="#EEEDFD", CYAN="#B3ADF7"),
     "sycomms": dict(NAVY="#1F1450", NAVY_2="#2D1F6E", INDIGO="#009C8D", INDIGO_SOFT="#DFF6F3", CYAN="#4FE0D0"),
+    "syplus": dict(NAVY="#14213D", NAVY_2="#1F3157", INDIGO="#E8590C", INDIGO_SOFT="#FDEBDD", CYAN="#FF9F5A"),
+    "swtelecoms": dict(NAVY="#0E2A23", NAVY_2="#173D33", INDIGO="#C62828", INDIGO_SOFT="#FBE4E4", CYAN="#F28B82"),
 }
 _LOCK = threading.RLock()
 
@@ -86,7 +89,7 @@ def _fit(c, text, font, size, max_w, min_size=6.5):
 class Doc:
     """Small page/cursor helper around a ReportLab canvas."""
 
-    def __init__(self, d, title, subtitle, confidential, canvas_=None, follow=False):
+    def __init__(self, d, title, subtitle, confidential, canvas_=None, follow=False, page_start=0):
         self.d = d
         self.title = title
         self.subtitle = subtitle
@@ -101,13 +104,13 @@ class Doc:
             self.c = canvas_
             if follow:
                 self.c.showPage()
-        self.page = 0
+        self.page = page_start
         self.y = 0
         self.new_page(first=True)
 
     # ---- page furniture -------------------------------------------------
     def new_page(self, first=False):
-        if self.page:
+        if self.page and not first:
             self.c.showPage()
         self.page += 1
         if first:
@@ -785,3 +788,326 @@ def build_wave_admin_pack(d):
                 "to email everyone their own personal guide. Please keep this pack private.", "amber")
     doc.help_box("We're here to help you get the most from your phone system.")
     return doc.finish()
+
+
+# ---------------------------------------------------------------------------
+# Phone and app quick guides (one A4 page each)
+# Text in [square brackets] is drawn as a button, e.g. "press [Hold]".
+# ---------------------------------------------------------------------------
+TONES = {"good": ("#0E9F6E", "#E3F7EF"), "amber": ("#B45309", "#FDF1DC"),
+         "indigo": ("#2563EB", "#E4EDFD"), "muted": ("#5E6A82", "#EEF1F7")}
+
+PHONE_GUIDES = {
+    "grp26": {
+        "name": "Grandstream GRP26 desk phone",
+        "short": "Grandstream GRP26 desk phones",
+        "models": "GRP2612, GRP2613, GRP2614, GRP2615, GRP2624 and similar",
+        "intro": "Your desk phone has dedicated HOLD and TRANSFER buttons. The labels on the screen just above the four "
+                 "buttons under it are called softkeys - they change to show what you can do next.",
+        "cards": [
+            ("answer", "Answer & end a call", "good", [
+                "Lift the handset, or press [Speaker] for hands-free, or press the flashing [Line] key.",
+                "Using a headset? Press [Headset].",
+                "To end the call, hang up or press the [EndCall] softkey."]),
+            ("hold", "Hold & resume", "amber", [
+                "During a call, press [Hold]. The line key flashes while your caller waits.",
+                "To pick the call back up, press the flashing [Line] key."]),
+            ("blind", "Transfer straight through", "indigo", [
+                "During the call, press [Transfer]. Your caller is put on hold.",
+                "Dial the extension or number.",
+                "Press the [BlindTrnf] softkey. The call goes straight through and you are free."]),
+            ("attended", "Transfer with an introduction", "indigo", [
+                "During the call, press [Transfer]. Your caller is put on hold.",
+                "Dial the extension or number, then press the [AttTrnf] softkey to call them.",
+                "When they answer, introduce the caller, then press the [Transfer] softkey."]),
+        ],
+        "extra": ("voicemail", "Voicemail", [
+            "A flashing light means you have a new message. Press [Message] and follow the spoken menu."]),
+    },
+    "dp720": {
+        "name": "Grandstream DP720 cordless phone",
+        "short": "Grandstream DP720 DECT cordless phones",
+        "models": "DP720 handsets on a DP750 or DP752 base",
+        "intro": "Your cordless handset has a green call key, a red end key and two softkeys under the screen. Most "
+                 "call features live behind the left softkey while you're on a call.",
+        "cards": [
+            ("answer", "Answer & end a call", "good", [
+                "Press the green [Call] key or the [Answer] softkey.",
+                "For hands-free, press the [Speaker] key instead.",
+                "To end the call, press the red [End] key."]),
+            ("hold", "Hold & resume", "amber", [
+                "During a call, press the [Hold] softkey on the right.",
+                "Press the same softkey again to take the call off hold.",
+                "Don't see it? Press [Options] and choose Hold."]),
+            ("blind", "Transfer straight through", "indigo", [
+                "During the call, press [Options] and choose Blind Transfer. Your caller is put on hold.",
+                "Dial the extension or number.",
+                "Press the green [Call] key to send the call across."]),
+            ("attended", "Transfer with an introduction", "indigo", [
+                "During the call, press [Options] and choose Attended Transfer. Your caller is put on hold.",
+                "Dial the extension or number and press the green [Call] key.",
+                "When they answer, introduce the caller, then press [Transfer]."]),
+        ],
+        "extra": ("voicemail", "Voicemail", [
+            "Press [Menu], choose Voice Mail, then Play Message."]),
+    },
+    "yealink_t7": {
+        "name": "Yealink T7 series desk phone",
+        "short": "Yealink T7 series desk phones",
+        "models": "T73, T74, T77 and similar",
+        "intro": "Your desk phone has dedicated HOLD and TRANSFER keys. The labels along the bottom of the screen are "
+                 "softkeys - press the button underneath to use them.",
+        "cards": [
+            ("answer", "Answer & end a call", "good", [
+                "Lift the handset, or press [Speaker] for hands-free, or press [Headset].",
+                "To end the call, hang up or press the [End Call] softkey."]),
+            ("hold", "Hold & resume", "amber", [
+                "During a call, press [Hold].",
+                "Press [Hold] again or the [Resume] softkey to carry on.",
+                "Several calls waiting? Use the arrow keys to pick one, then press [Resume]."]),
+            ("blind", "Transfer straight through", "indigo", [
+                "During the call, press [Transfer]. Your caller is put on hold.",
+                "Dial the extension or number.",
+                "Press the [B Transfer] softkey. The call goes straight through."]),
+            ("attended", "Transfer with an introduction", "indigo", [
+                "During the call, press [Transfer]. Your caller is put on hold.",
+                "Dial the extension or number, then press [#] to call them.",
+                "When they answer, introduce the caller, then press [Transfer] again."]),
+        ],
+        "extra": ("voicemail", "Voicemail", [
+            "A flashing light means you have a new message. Press [Message] and follow the spoken menu."]),
+    },
+    "wave_mobile": {
+        "name": "Wave on your mobile",
+        "short": "Wave mobile app (iPhone and Android)",
+        "models": "iPhone and Android",
+        "intro": "Wave puts your office extension on your mobile, so you can make and take work calls wherever you are. "
+                 "Calls to your extension ring in the app just like your desk phone.",
+        "cards": [
+            ("answer", "Answer & end a call", "good", [
+                "Wave rings even when the app is closed. Tap the green [Answer] button.",
+                "To end the call, tap the red [End call] button."]),
+            ("hold", "Hold & resume", "amber", [
+                "During a call, tap [Hold].",
+                "Tap [Hold] again to carry on with the call."]),
+            ("blind", "Transfer straight through", "indigo", [
+                "During the call, tap [Transfer].",
+                "Type the extension or number, or pick a contact.",
+                "Choose [Blind]. The call goes straight through."]),
+            ("attended", "Transfer with an introduction", "indigo", [
+                "During the call, tap [Transfer], type the number or pick a contact, then choose [Attended].",
+                "Your caller is put on hold while your colleague's phone rings.",
+                "When they answer, introduce the caller, then tap [End call] to hand it over. Or tap [Transfer now] "
+                "to send it before they answer."]),
+        ],
+        "extra": ("tip", "Not ringing?", [
+            "Allow notifications and the microphone for Wave. On Android, also turn off battery optimisation for "
+            "Wave so it can ring in the background."]),
+    },
+    "wave_desktop": {
+        "name": "Wave on your Windows PC",
+        "short": "Wave for Windows (desktop app)",
+        "models": "Windows 10 or later (also available for Mac)",
+        "intro": "Wave puts your office extension on your computer - a USB headset gives the best sound. Sign in with the "
+                 "server address, your extension and password, and tick Log In Automatically.",
+        "cards": [
+            ("answer", "Answer & end a call", "good", [
+                "A call pops up in the bottom-right corner of your screen. Click it, then click the green answer button.",
+                "To end the call, click the red [End call] button."]),
+            ("hold", "Hold & resume", "amber", [
+                "During a call, click [More], then [Hold].",
+                "Click the same button again to carry on with the call."]),
+            ("blind", "Transfer straight through", "indigo", [
+                "During the call, click [More], then [Transfer].",
+                "Type the number or name and choose the person from the list.",
+                "Click [Blind]. You drop off and the call rings through to them."]),
+            ("attended", "Transfer with an introduction", "indigo", [
+                "During the call, click [More], then [Transfer], and choose the person.",
+                "Choose the attended option. Your caller hears hold music while your colleague's phone rings.",
+                "Click [Transfer Now] to hand it over, or [Cancel Transfer] to go back to your caller."]),
+        ],
+        "extra": ("tip", "Handy to know", [
+            "Accept updates when Wave offers them. If calls don't ring, check Windows hasn't muted Wave's notifications."]),
+    },
+}
+GUIDE_ORDER = ["grp26", "dp720", "yealink_t7", "wave_mobile", "wave_desktop"]
+
+
+def _hex(v):
+    return v if not isinstance(v, str) else HexColor(v)
+
+
+def _rich_tokens(text):
+    out = []
+    for part in re.split(r"(\[[^\]]+\])", text):
+        if not part:
+            continue
+        if part.startswith("[") and part.endswith("]"):
+            out.append(("key", part[1:-1]))
+        else:
+            glue = bool(out) and out[-1][0] == "key" and part[:1] in ".,;:!?)"
+            for i, w in enumerate(part.split(" ")):
+                if w:
+                    out.append(("glue" if (glue and i == 0) else "word", w))
+    return out
+
+
+def _rich_layout(c, text, size, width):
+    """Wraps text containing [Key] chips. Returns lines of (kind, text, width)."""
+    space = c.stringWidth(" ", REG, size)
+    lines, line, used = [], [], 0.0
+    for kind, t in _rich_tokens(text):
+        w = (c.stringWidth(t, BOLD, size - 1.4) + 11) if kind == "key" else c.stringWidth(t, REG, size)
+        add = w + (space if line and kind != "glue" else 0)
+        if line and used + add > width:
+            lines.append(line); line, used = [], 0.0
+            add = w
+        if not line and kind == "glue":
+            kind = "word"
+        line.append((kind, t, w)); used += add
+    if line:
+        lines.append(line)
+    return lines
+
+
+def _draw_rich(c, x, y, lines, size, leading, color):
+    """y = baseline of the first line."""
+    space = c.stringWidth(" ", REG, size)
+    for ln in lines:
+        xx = x
+        for i, (kind, t, w) in enumerate(ln):
+            if i and kind != "glue":
+                xx += space
+            if kind == "key":
+                h = size + 5
+                c.setFillColor(HexColor("#D5DBE8"))
+                c.roundRect(xx, y - 4.2, w, h, 3.5, stroke=0, fill=1)          # key shadow
+                c.setFillColor(white); c.setStrokeColor(HexColor("#C3CADA")); c.setLineWidth(0.6)
+                c.roundRect(xx, y - 3.2, w, h - 0.6, 3.5, stroke=1, fill=1)
+                c.setFillColor(NAVY); c.setFont(BOLD, size - 1.4)
+                c.drawCentredString(xx + w / 2, y, t)
+            else:
+                c.setFillColor(color); c.setFont(REG, size)
+                c.drawString(xx, y, t)
+            xx += w
+        y -= leading
+    return y
+
+
+def _icon(c, kind, cx, cy, r, fg, bg):
+    c.setFillColor(bg)
+    c.circle(cx, cy, r, stroke=0, fill=1)
+    c.setFillColor(fg); c.setStrokeColor(fg)
+    if kind == "answer":                    # handset
+        c.saveState()
+        c.translate(cx, cy); c.rotate(-40)
+        c.setLineWidth(r * 0.26); c.setLineCap(1)
+        c.arc(-r * 0.62, -r * 0.62, r * 0.62, r * 0.62, 200, 140)
+        for ang in (200, 340):
+            import math
+            a = math.radians(ang)
+            c.circle(r * 0.62 * math.cos(a), r * 0.62 * math.sin(a), r * 0.24, stroke=0, fill=1)
+        c.restoreState()
+    elif kind == "hold":                    # pause bars
+        bw, bh = r * 0.26, r * 0.95
+        c.roundRect(cx - bw * 1.6, cy - bh / 2, bw, bh, 1, stroke=0, fill=1)
+        c.roundRect(cx + bw * 0.6, cy - bh / 2, bw, bh, 1, stroke=0, fill=1)
+    elif kind in ("blind", "attended"):     # arrow
+        c.setLineWidth(r * 0.18); c.setLineCap(1)
+        c.line(cx - r * 0.5, cy, cx + r * 0.35, cy)
+        p = c.beginPath()
+        p.moveTo(cx + r * 0.55, cy); p.lineTo(cx + r * 0.12, cy + r * 0.38); p.lineTo(cx + r * 0.12, cy - r * 0.38); p.close()
+        c.drawPath(p, stroke=0, fill=1)
+        if kind == "attended":              # small speech dot
+            c.circle(cx - r * 0.5, cy + r * 0.42, r * 0.17, stroke=0, fill=1)
+        c.setLineCap(0)
+    elif kind == "voicemail":               # envelope
+        w, h = r * 1.15, r * 0.8
+        c.setLineWidth(r * 0.12)
+        c.rect(cx - w / 2, cy - h / 2, w, h, stroke=1, fill=0)
+        c.line(cx - w / 2, cy + h / 2, cx, cy - h * 0.05); c.line(cx, cy - h * 0.05, cx + w / 2, cy + h / 2)
+    else:                                   # tip: lightbulb-ish "i"
+        c.setFont(BOLD, r * 1.2)
+        c.drawCentredString(cx, cy - r * 0.42, "i")
+
+
+def _tone(tone):
+    fg, bg = TONES.get(tone, (None, None))
+    return (_hex(fg) if fg else INDIGO), (_hex(bg) if bg else INDIGO_SOFT)
+
+
+def _guide_card(c, x, top, w, icon, title, tone, steps, size=9.6, measure=False, height=None):
+    leading = size * 1.62
+    inner = w - 32 - 18
+    laid = [_rich_layout(c, s, size, inner) for s in steps]
+    h = 22 + 26 + sum(len(l) * leading for l in laid) + (len(laid) - 1) * 4 + 10
+    if measure:
+        return h
+    h = max(h, height or 0)
+    fg, bg = _tone(tone)
+    c.setFillColor(CARD); c.setStrokeColor(BORDER); c.setLineWidth(0.8)
+    c.roundRect(x, top - h, w, h, 10, stroke=1, fill=1)
+    c.setFillColor(fg)
+    c.roundRect(x, top - h, 4, h, 2, stroke=0, fill=1)
+    _icon(c, icon, x + 30, top - 25, 12, fg, bg)
+    c.setFillColor(TEXT); c.setFont(BOLD, 11.5)
+    c.drawString(x + 50, top - 29, title)
+    y = top - 52
+    for i, lines in enumerate(laid):
+        if len(laid) > 1:
+            c.setFillColor(fg); c.setFont(BOLD, 8.5)
+            c.drawRightString(x + 27, y, f"{i + 1}")
+        y = _draw_rich(c, x + 32, y, lines, size, leading, TEXT) - 4
+    return h
+
+
+def _device_page(d, key, canvas_=None, follow=False, page_start=0):
+    g = PHONE_GUIDES[key]
+    doc = Doc(dict(d, eyebrow="Quick guide"), g["name"], "The everyday basics: answer, hold and transfer", False,
+              canvas_=canvas_, follow=follow, page_start=page_start)
+    c = doc.c
+    doc.para(g["intro"], size=9.8, color=MUTED, gap=4)
+    doc.para(f"Covers: {g['models']}", size=8, color=FAINT, gap=8)
+    gap = 12
+    cw = (CW - gap) / 2
+    cards = g["cards"]
+    for row in range(0, len(cards), 2):
+        pair = cards[row:row + 2]
+        hs = [_guide_card(c, 0, 0, cw, *card, measure=True) for card in pair]
+        rh = max(hs)
+        doc.need(rh + gap)
+        for i, card in enumerate(pair):
+            _guide_card(c, M + i * (cw + gap), doc.y, cw, *card, height=rh)
+        doc.y -= rh + gap
+    ic, title, steps = g["extra"]
+    h = _guide_card(c, 0, 0, CW, ic, title, "muted", steps, measure=True)
+    doc.need(h + gap)
+    _guide_card(c, M, doc.y, CW, ic, title, "muted", steps)
+    doc.y -= h + gap
+    note = "Buttons and on-screen options are shown like [this]. The exact wording can vary slightly with your software version."
+    lines = _rich_layout(c, note, 8.2, CW)
+    doc.need(len(lines) * 14 + 10)
+    doc.y = _draw_rich(c, M, doc.y - 9, lines, 8.2, 14, FAINT) - 6
+    doc.help_box("Stuck? Speak to your manager, or contact us.")
+    return doc
+
+
+@themed
+def build_device_guide(d, key):
+    return _device_page(d, key).finish()
+
+
+@themed
+def build_device_guides(d, keys):
+    """One PDF, one page per chosen guide, in the standard order."""
+    keys = [k for k in GUIDE_ORDER if k in keys]
+    if not keys:
+        return None
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=A4)
+    c.setTitle(f"Phone and app quick guides - {d['company']}")
+    c.setAuthor(d["brand"])
+    for i, k in enumerate(keys):
+        _device_page(d, k, canvas_=c, follow=i > 0, page_start=i)
+    c.save()
+    return buf.getvalue()
